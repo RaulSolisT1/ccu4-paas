@@ -34,8 +34,9 @@ def ensure_sg():
         sg = ec2.create_security_group(GroupName=SG_NAME, Description="ccu4",
                                        VpcId=vpc)["GroupId"]
         log(f"SG creado {sg}")
-    cidr = f"{my_ip()}/32"
-    for port in (22, NODE_PORT):
+    cidr = os.getenv("OPEN_CIDR") or f"{my_ip()}/32"
+    ports = (NODE_PORT,) if os.getenv("OPEN_CIDR") else (22, NODE_PORT)
+    for port in ports:
         try:
             ec2.authorize_security_group_ingress(GroupId=sg, IpPermissions=[
                 {"IpProtocol": "tcp", "FromPort": port, "ToPort": port,
@@ -47,17 +48,15 @@ def ensure_sg():
     return sg
 
 
-def ubuntu_ami():
-    imgs = ec2.describe_images(Owners=["099720109477"], Filters=[
-        {"Name": "name",
-         "Values": ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"]},
+def node_ami():
+    imgs = ec2.describe_images(Owners=["amazon"], Filters=[
+        {"Name": "name", "Values": ["al2023-ami-2023.*-x86_64"]},
         {"Name": "state", "Values": ["available"]}])["Images"]
     return sorted(imgs, key=lambda i: i["CreationDate"])[-1]["ImageId"]
 
 
 USER_DATA = f"""#!/bin/bash
-apt-get update -y
-apt-get install -y docker.io
+dnf install -y docker
 systemctl enable --now docker
 docker run -d --restart always --network host -e NODE=aws -e REDIS_URL=redis://127.0.0.1:6379/0 {IMAGE} uvicorn main:app --host 0.0.0.0 --port {NODE_PORT}
 sleep 15
@@ -68,7 +67,7 @@ curl -s -m 5 localhost:{NODE_PORT}/health
 """
 
 
-def wait_healthy(ip, timeout=300):
+def wait_healthy(ip, timeout=int(os.getenv("WAIT_SECS", "600"))):
     end = time.time() + timeout
     last = ""
     while time.time() < end:
@@ -92,7 +91,7 @@ def terminate(node):
 
 
 def spawn():
-    params = dict(ImageId=ubuntu_ami(), InstanceType="t3.micro",
+    params = dict(ImageId=node_ami(), InstanceType="t3.micro",
                   MinCount=1, MaxCount=1, SecurityGroupIds=[ensure_sg()],
                   UserData=USER_DATA,
                   TagSpecifications=[{"ResourceType": "instance",
@@ -112,6 +111,9 @@ def spawn():
             log("CONSOLE OUTPUT (ultimas lineas):\n" + "\n".join(out.splitlines()[-60:]))
         except Exception as e:
             log(f"no se pudo leer la consola: {e}")
+        if os.getenv("KEEP_ON_FAIL"):
+            log(f"KEEP_ON_FAIL: {iid} ip={ip} sigue viva, probala y luego corre cleanup.py")
+            raise RuntimeError("el nodo AWS nunca respondio /health")
         terminate({"id": iid, "ip": ip, "tunnel": None})
         raise RuntimeError("el nodo AWS nunca respondio /health")
     tunnel = None
@@ -119,7 +121,7 @@ def spawn():
         tunnel = subprocess.Popen([
             "ssh", "-i", KEY_PATH, "-o", "StrictHostKeyChecking=no",
             "-o", "ServerAliveInterval=15", "-N",
-            "-R", "6379:127.0.0.1:6379", f"ubuntu@{ip}"])
+            "-R", "6379:127.0.0.1:6379", f"ec2-user@{ip}"])
         log("tunel inverso a Redis local abierto")
     log(f"nodo sano {iid} ip={ip} puerto={NODE_PORT}")
     return {"id": iid, "ip": ip, "tunnel": tunnel}

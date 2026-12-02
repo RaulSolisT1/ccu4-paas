@@ -76,7 +76,10 @@ def main():
             if (high_since and now - high_since >= UP_SECS and not in_cd
                     and len(aws_nodes) < MAX_AWS):
                 log("DECISION scale-out")
-                scale_out()
+                try:
+                    scale_out()
+                except Exception as e:
+                    log(f"ERROR en scale-out: {e}")
                 last_action, high_since = time.time(), None
             elif (low_since and now - low_since >= DOWN_SECS and not in_cd
                   and rps / max(nodes - 1, 1) < HIGH):
