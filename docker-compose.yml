@@ -44,3 +44,13 @@ services:
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
     volumes:
       - ./monitoring/grafana-ds.yml:/etc/grafana/provisioning/datasources/ds.yml:ro
+
+  floci:
+    image: floci/floci:latest
+    ports: ["4566:4566"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./floci-student-data:/app/data
+    environment:
+      - FLOCI_STORAGE_MODE=hybrid
+      - FLOCI_STORAGE_PERSISTENT_PATH=/app/data

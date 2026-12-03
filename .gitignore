@@ -3,3 +3,7 @@
 __pycache__/
 .venv/
 resultado*
+floci-student-data/
+.terraform/
+*.tfstate
+*.tfstate.backup
